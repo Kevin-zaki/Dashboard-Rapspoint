@@ -1,0 +1,27 @@
+# Python cache & bytecode
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual environment
+venv/
+.venv/
+env/
+
+# File sementara & OS
+.DS_Store
+Thumbs.db
+.env
+
+# Database SQLite lokal (agar setiap user mulai dari nol)
+*.db
+*.sqlite
+*.sqlite3
+
+# File Excel mentah / hasil export
+*.xlsx
+*.xls
+!Template_*.xlsx
+
+# Cache Streamlit lokal
+.streamlit/secrets.toml
