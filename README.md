@@ -67,10 +67,9 @@ dashboard-dm/
 
 ### 1. Clone Repositori
 ```bash
-git clone https://github.com/NaufalMS29/nama-repositori-anda.git
-cd nama-repositori-anda
+https://github.com/NaufalMS29/dashboard-dm.git
+cd dashboard-dm
 ```
-*(Sesuaikan `nama-repositori-anda` dengan nama repositori GitHub Anda).*
 
 ### 2. Instalasi Dependensi
 Pastikan Python 3.10 atau versi lebih baru sudah terpasang di sistem Anda, lalu jalankan perintah berikut untuk menginstal seluruh pustaka yang diperlukan:
