@@ -37,10 +37,38 @@ T1 = "Tier 1 - Kerugian Langsung"
 T2 = "Tier 2 - Risiko & Eskalasi"
 T3 = "Tier 3 - Teknis Ringan (Terselamatkan)"
 TIER_COLORS = {T1: BRAND["loss"], T2: BRAND["warn"], T3: BRAND["profit"]}
+TIER_SHORT = {T1: "Tier 1 · Kerugian Langsung", T2: "Tier 2 · Risiko & Eskalasi", T3: "Tier 3 · Terselamatkan"}
 
 ID_MONTHS = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"]
 DB_PATH = "dm_reporting.db"
 REQUIRED_RAW_COLS = {"Nomor Transaksi", "Harga Jual", "Jenis Masalah", "Admin Service Proses"}
+JT = 1_000_000  # grafik memakai satuan Juta Rupiah agar sumbu tidak tertulis "M" (mega) yang ambigu dengan Miliar
+
+THEME_TOML = f"""[theme]
+base = "light"
+primaryColor = "{BRAND['accent']}"
+backgroundColor = "{BRAND['bg']}"
+secondaryBackgroundColor = "#FFFFFF"
+textColor = "{BRAND['ink']}"
+font = "sans serif"
+"""
+
+
+def ensure_theme_config():
+    """Buat .streamlit/config.toml bila belum ada (warna merah bawaan Streamlit -> biru brand).
+    Berlaku setelah Streamlit dijalankan ulang satu kali."""
+    path = os.path.join(".streamlit", "config.toml")
+    if os.path.exists(path):
+        return
+    try:
+        os.makedirs(".streamlit", exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(THEME_TOML)
+    except Exception:
+        pass
+
+
+ensure_theme_config()
 
 st.set_page_config(
     page_title="RAPSPOINT | Financial & Risk Intelligence",
@@ -70,26 +98,29 @@ CSS_TEMPLATE = """
     section[data-testid="stSidebar"] h3,
     section[data-testid="stSidebar"] p,
     section[data-testid="stSidebar"] label,
+    section[data-testid="stSidebar"] label *,
     section[data-testid="stSidebar"] [data-testid="stCaptionContainer"],
-    section[data-testid="stSidebar"] [data-testid="stWidgetLabel"] * {
+    section[data-testid="stSidebar"] [data-testid="stWidgetLabel"] *,
+    section[data-testid="stSidebar"] [data-testid="stThumbValue"],
+    section[data-testid="stSidebar"] [data-testid="stTickBarMin"],
+    section[data-testid="stSidebar"] [data-testid="stTickBarMax"] {
         color: #DCE8FF !important;
     }
     section[data-testid="stSidebar"] hr { border-color: __NAVY_3__; }
-    section[data-testid="stSidebar"] [data-baseweb="select"] > div {
-        background-color: __NAVY_2__;
-        border: 1px solid __NAVY_3__;
-    }
-    section[data-testid="stSidebar"] [data-baseweb="select"] span,
-    section[data-testid="stSidebar"] [data-baseweb="select"] input { color: #FFFFFF !important; }
-    section[data-testid="stSidebar"] [data-baseweb="tag"] {
-        background-color: __ACCENT__ !important;
-    }
-    section[data-testid="stSidebar"] [data-baseweb="tag"] span { color: __NAVY__ !important; font-weight: 600; }
     section[data-testid="stSidebar"] .side-brand { padding: 0.25rem 0 0.9rem 0; }
     section[data-testid="stSidebar"] .side-sub {
         font-size: 0.72rem; letter-spacing: 0.1em; text-transform: uppercase;
         color: __ACCENT__ !important; margin-top: 0.4rem; font-weight: 700;
     }
+
+    /* ---------- Slider (thumb) ---------- */
+    div[data-testid="stSlider"] [role="slider"],
+    div[data-testid="stSelectSlider"] [role="slider"] {
+        background-color: __ACCENT__ !important;
+        border-color: __ACCENT__ !important;
+    }
+    div[data-testid="stSlider"] [data-testid="stThumbValue"],
+    div[data-testid="stSelectSlider"] [data-testid="stThumbValue"] { color: __NAVY_3__; font-weight: 700; }
 
     /* ---------- Banner ---------- */
     .top-banner {
@@ -151,11 +182,22 @@ CSS_TEMPLATE = """
     .tag-blue { background: __ACCENT_SOFT__; color: __NAVY_3__; }
     .brief-text { font-size: 0.85rem; color: #25364F; line-height: 1.55; margin: 0; }
 
-    /* ---------- Tabs ---------- */
-    div[data-baseweb="tab-list"] { gap: 0.25rem; border-bottom: 1px solid __LINE__; }
-    button[data-baseweb="tab"] { font-weight: 600 !important; font-size: 0.87rem !important; color: __MUTED__ !important; }
-    button[data-baseweb="tab"][aria-selected="true"] { color: __NAVY_3__ !important; }
-    div[data-baseweb="tab-highlight"] { background-color: __ACCENT__ !important; }
+    /* ---------- Tabs (selector ganda agar cocok di berbagai versi Streamlit) ---------- */
+    div[data-baseweb="tab-list"] { gap: 0.25rem; }
+    button[role="tab"], button[data-baseweb="tab"] {
+        color: __MUTED__ !important;
+        font-weight: 600 !important;
+    }
+    button[role="tab"] *, button[data-baseweb="tab"] * {
+        color: inherit !important;
+        font-weight: 600 !important;
+        font-size: 0.87rem !important;
+    }
+    button[role="tab"][aria-selected="true"], button[data-baseweb="tab"][aria-selected="true"] {
+        color: __NAVY_3__ !important;
+    }
+    div[data-baseweb="tab-highlight"], [data-baseweb="tab-highlight"] { background-color: __ACCENT__ !important; }
+    div[data-baseweb="tab-border"], [data-baseweb="tab-border"] { background-color: __LINE__ !important; }
 </style>
 """
 
@@ -187,18 +229,28 @@ def month_label(period_str):
         return str(period_str)
 
 
+def idn(x, d=0):
+    """Format angka gaya Indonesia: titik ribuan, koma desimal (1.234,5)."""
+    s = f"{x:,.{d}f}"
+    return s.replace(",", "§").replace(".", ",").replace("§", ".")
+
+
+def fmt_pct(x, d=1):
+    return f"{idn(x, d)}%"
+
+
 def format_rp_short(val):
     sign = "-" if val < 0 else ""
     v = abs(val)
     if v >= 1e9:
-        return f"{sign}Rp {v / 1e9:,.2f} M"
+        return f"{sign}Rp {idn(v / 1e9, 2)} M"
     elif v >= 1e6:
-        return f"{sign}Rp {v / 1e6:,.2f} Jt"
-    return f"{sign}Rp {v:,.0f}"
+        return f"{sign}Rp {idn(v / 1e6, 2)} Jt"
+    return f"{sign}Rp {idn(v, 0)}"
 
 
 def fmt_rp(x):
-    return f"Rp {x:,.0f}"
+    return f"{'-' if x < 0 else ''}Rp {idn(abs(x), 0)}"
 
 
 def pct_change(new, old):
@@ -229,9 +281,10 @@ def base_layout(fig, title, height=420, top=70):
         plot_bgcolor="#FFFFFF",
         font=dict(family="Plus Jakarta Sans, sans-serif", color=BRAND["ink"], size=12),
         margin=dict(t=top, l=25, r=25, b=40),
+        separators=",.",  # desimal koma, ribuan titik
     )
     fig.update_xaxes(gridcolor="#EEF2F8", linecolor=BRAND["line"])
-    fig.update_yaxes(gridcolor="#EEF2F8", zerolinecolor=BRAND["line"])
+    fig.update_yaxes(gridcolor="#EEF2F8", zerolinecolor=BRAND["line"], exponentformat="none")
     return fig
 
 
@@ -441,7 +494,7 @@ def pct_text(p):
     if p is None:
         return "tidak dapat dihitung (basis 0)"
     arrow = "naik" if p >= 0 else "turun"
-    return f"{arrow} {abs(p):.1f}%"
+    return f"{arrow} {fmt_pct(abs(p))}"
 
 
 # ==========================================
@@ -482,16 +535,16 @@ if menu == "Upload & ETL Data Mentah" or not has_data:
                 st.success("Data berhasil diproses dan disimpan ke database.")
                 c1, c2, c3, c4 = st.columns(4)
                 with c1:
-                    render_kpi_card("Baris Mentah Awal", f"{stats['total_awal']:,}", "Total baris terbaca")
+                    render_kpi_card("Baris Mentah Awal", idn(stats["total_awal"]), "Total baris terbaca")
                 with c2:
-                    render_kpi_card("Duplikat Dihapus", f"{stats['duplikat_dihapus']:,}", "Baris kembar identik", "loss")
+                    render_kpi_card("Duplikat Dihapus", idn(stats["duplikat_dihapus"]), "Baris kembar identik", "loss")
                 with c3:
-                    render_kpi_card("Tiket Layanan Bersih", f"{stats['tiket_bersih']:,}", "Level beban kerja admin")
+                    render_kpi_card("Tiket Layanan Bersih", idn(stats["tiket_bersih"]), "Level beban kerja admin")
                 with c4:
                     render_kpi_card(
                         "Transaksi Unik",
-                        f"{stats['transaksi_unik']:,}",
-                        f"{stats['tgl_asli']:,} tgl asli | {stats['tgl_estimasi']:,} estimasi",
+                        idn(stats["transaksi_unik"]),
+                        f"{idn(stats['tgl_asli'])} tgl asli | {idn(stats['tgl_estimasi'])} estimasi",
                         "profit",
                     )
             except Exception as e:
@@ -519,16 +572,32 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-# Sidebar Filter
+# ---------- Sidebar Filter (tanpa tag/multiselect agar rapi & tidak terpotong) ----------
 st.sidebar.markdown("---")
 st.sidebar.markdown("### Filter Data Historis")
 all_periods = sorted([p for p in df_unik["Periode_Bulan"].dropna().unique().tolist() if p != "NaT"])
-selected_periods = st.sidebar.multiselect(
-    "Periode Bulan Aktual", options=all_periods, default=all_periods, format_func=month_label
-)
 
+if len(all_periods) >= 2:
+    lo, hi = st.sidebar.select_slider(
+        "Rentang Periode",
+        options=all_periods,
+        value=(all_periods[0], all_periods[-1]),
+        format_func=month_label,
+    )
+    selected_periods = [p for p in all_periods if lo <= p <= hi]
+else:
+    selected_periods = all_periods
+st.sidebar.caption(f"{len(selected_periods)} dari {len(all_periods)} bulan ditampilkan")
+
+st.sidebar.markdown("**Kategori Dampak Finansial**")
 all_tiers = sorted(df_unik["Tier_Dampak"].dropna().unique().tolist())
-selected_tiers = st.sidebar.multiselect("Kategori Dampak Finansial", options=all_tiers, default=all_tiers)
+selected_tiers = []
+for _t in all_tiers:
+    if st.sidebar.checkbox(TIER_SHORT.get(_t, _t), value=True, key=f"tier_{_t}"):
+        selected_tiers.append(_t)
+if not selected_tiers:
+    st.sidebar.warning("Pilih minimal satu kategori. Sementara semua kategori ditampilkan.")
+    selected_tiers = all_tiers
 
 f_unik = df_unik[(df_unik["Periode_Bulan"].isin(selected_periods)) & (df_unik["Tier_Dampak"].isin(selected_tiers))]
 f_tiket = df_tiket[(df_tiket["Periode_Bulan"].isin(selected_periods)) & (df_tiket["Tier_Dampak"].isin(selected_tiers))]
@@ -552,23 +621,23 @@ with col_k1:
     render_kpi_card(
         "Omzet Terselamatkan (Profit Base)",
         format_rp_short(aman_t3),
-        f"{rasio_aman:.1f}% dari total nilai ({n_t3:,} transaksi)",
+        f"{fmt_pct(rasio_aman)} dari total nilai ({idn(n_t3)} transaksi)",
         "profit",
     )
 with col_k2:
     render_kpi_card(
         "Kerugian Langsung (Direct Loss)",
         format_rp_short(kerugian_t1),
-        f"{rasio_rugi:.1f}% dari total nilai ({n_t1:,} transaksi)",
+        f"{fmt_pct(rasio_rugi)} dari total nilai ({idn(n_t1)} transaksi)",
         "loss",
     )
 with col_k3:
-    render_kpi_card("Nilai Dalam Eskalasi (Tier 2)", format_rp_short(risiko_t2), f"{n_t2:,} transaksi berisiko tinggi", "warn")
+    render_kpi_card("Nilai Dalam Eskalasi (Tier 2)", format_rp_short(risiko_t2), f"{idn(n_t2)} transaksi berisiko tinggi", "warn")
 with col_k4:
     render_kpi_card(
         "Total Nilai Transaksi Unik",
         format_rp_short(total_nominal),
-        f"{len(f_unik):,} transaksi unik | {len(f_tiket):,} tiket",
+        f"{idn(len(f_unik))} transaksi unik | {idn(len(f_tiket))} tiket",
         "neutral",
     )
 
@@ -585,6 +654,8 @@ tab1, tab2, tab3, tab4 = st.tabs(
         "Audit Data Bersih & Tanggal",
     ]
 )
+
+BAR_REDS = ["#991B1B", "#DC2626", "#F97316", "#F59E0B", "#FBBF24", "#94A3B8", "#CBD5E1"]
 
 # --- TAB 1: SUMBER KERUGIAN YANG PALING MEMBEBANI ---
 with tab1:
@@ -624,11 +695,11 @@ with tab1:
         st.markdown('<div class="sec-label">Siapa yang Paling Membebani Perusahaan</div>', unsafe_allow_html=True)
         a1, a2, a3, a4 = st.columns(4)
         with a1:
-            render_kpi_card("Total Beban Terukur", format_rp_short(total_loss), f"{int(grp['Jumlah_Transaksi'].sum()):,} transaksi bermasalah", "loss")
+            render_kpi_card("Total Beban Terukur", format_rp_short(total_loss), f"{idn(int(grp['Jumlah_Transaksi'].sum()))} transaksi bermasalah", "loss")
         with a2:
-            render_kpi_card("Penyumbang Terbesar", top["Masalah_Utama"], f"{format_rp_short(top['Total_Kerugian'])} · {top['Share']:.1f}% dari total", "loss")
+            render_kpi_card("Penyumbang Terbesar", top["Masalah_Utama"], f"{format_rp_short(top['Total_Kerugian'])} · {fmt_pct(top['Share'])} dari total", "loss")
         with a3:
-            render_kpi_card("3 Penyumbang Teratas", f"{top3_share:.1f}%", ", ".join(grp["Masalah_Utama"].head(3).tolist()), "warn")
+            render_kpi_card("3 Penyumbang Teratas", fmt_pct(top3_share), ", ".join(grp["Masalah_Utama"].head(3).tolist()), "warn")
         with a4:
             render_kpi_card(
                 "Kasus Paling Mahal per Transaksi",
@@ -645,12 +716,13 @@ with tab1:
             fig_par.add_trace(
                 go.Bar(
                     x=grp["Masalah_Utama"],
-                    y=grp["Total_Kerugian"],
+                    y=grp["Total_Kerugian"] / JT,
                     name="Total Kerugian",
                     marker_color=BRAND["loss"],
                     text=[format_rp_short(v) for v in grp["Total_Kerugian"]],
                     textposition="outside",
                     cliponaxis=False,
+                    hovertemplate="%{x}<br>Rp %{y:,.1f} Jt<extra></extra>",
                 )
             )
             fig_par.add_trace(
@@ -662,48 +734,67 @@ with tab1:
                     mode="lines+markers",
                     line=dict(color=BRAND["navy_3"], width=2.5),
                     marker=dict(size=7),
+                    hovertemplate="%{x}<br>Kumulatif %{y:.1f}%<extra></extra>",
                 )
             )
-            fig_par = base_layout(fig_par, "Pareto: Sumber Kerugian & Kontribusi Kumulatif", height=440, top=95)
+            # Garis acuan 80% pada sumbu kanan
+            fig_par.add_shape(
+                type="line", xref="paper", x0=0, x1=1, yref="y2", y0=80, y1=80,
+                line=dict(color="#94A3B8", width=1.2, dash="dot"),
+            )
+            fig_par.add_annotation(
+                xref="paper", x=0.995, xanchor="right", yref="y2", y=80, yanchor="bottom",
+                text="batas 80%", showarrow=False, font=dict(size=10, color=BRAND["muted"]),
+            )
+            fig_par = base_layout(fig_par, "Pareto: Sumber Kerugian & Kontribusi Kumulatif", height=460, top=95)
             fig_par.update_layout(
-                yaxis=dict(title="Total Kerugian (Rp)", gridcolor="#EEF2F8"),
-                yaxis2=dict(title="Kumulatif (%)", overlaying="y", side="right", range=[0, 105], ticksuffix="%", showgrid=False),
+                yaxis=dict(title="Total Kerugian (Rp juta)", gridcolor="#EEF2F8"),
+                yaxis2=dict(
+                    title="Kumulatif (%)",
+                    overlaying="y",
+                    side="right",
+                    range=[0, 105],
+                    tickmode="array",
+                    tickvals=[0, 20, 40, 60, 80, 100],
+                    ticktext=["0%", "20%", "40%", "60%", "80%", "100%"],
+                    showgrid=False,
+                ),
                 legend=dict(orientation="h", yanchor="bottom", y=1.04, xanchor="left", x=0),
                 xaxis=dict(tickangle=-25),
             )
             show_chart(fig_par, "pareto_loss")
         with gr:
-            share_df = grp.copy()
             fig_share = px.pie(
-                share_df,
+                grp,
                 values="Total_Kerugian",
                 names="Masalah_Utama",
                 hole=0.55,
-                color_discrete_sequence=["#991B1B", "#DC2626", "#F97316", "#F59E0B", "#FBBF24", "#94A3B8", "#CBD5E1"],
+                color_discrete_sequence=BAR_REDS,
             )
             fig_share.update_traces(textinfo="percent", sort=False)
-            fig_share = base_layout(fig_share, "Porsi Beban per Jenis Masalah", height=440, top=95)
+            fig_share = base_layout(fig_share, "Porsi Beban per Jenis Masalah", height=460, top=95)
             fig_share.update_layout(legend=dict(orientation="h", y=-0.15))
             show_chart(fig_share, "share_loss")
 
-        # Tren bulanan per jenis masalah
+        # Tren bulanan per jenis masalah (satuan Juta Rupiah)
         top5 = grp["Masalah_Utama"].head(5).tolist()
         trend = loss_u.copy()
         trend["Kelompok"] = np.where(trend["Masalah_Utama"].isin(top5), trend["Masalah_Utama"], "Lainnya")
         trend = trend.groupby(["Periode_Bulan", "Kelompok"], as_index=False)["Harga_Jual"].sum()
+        trend["Kerugian_Jt"] = trend["Harga_Jual"] / JT
         trend["Label_Bulan"] = trend["Periode_Bulan"].map(month_label)
         order_months = sorted(trend["Periode_Bulan"].unique().tolist())
         fig_trend = px.bar(
             trend.sort_values("Periode_Bulan"),
             x="Label_Bulan",
-            y="Harga_Jual",
+            y="Kerugian_Jt",
             color="Kelompok",
             barmode="stack",
             category_orders={"Label_Bulan": [month_label(m) for m in order_months], "Kelompok": top5 + ["Lainnya"]},
-            color_discrete_sequence=["#991B1B", "#DC2626", "#F97316", "#F59E0B", "#FBBF24", "#94A3B8"],
-            labels={"Harga_Jual": "Kerugian (Rp)", "Label_Bulan": "", "Kelompok": ""},
+            color_discrete_sequence=BAR_REDS,
+            labels={"Kerugian_Jt": "Kerugian (Rp juta)", "Label_Bulan": "", "Kelompok": ""},
         )
-        fig_trend = base_layout(fig_trend, "Tren Bulanan Beban per Jenis Masalah (Top 5 + Lainnya)", height=400, top=95)
+        fig_trend = base_layout(fig_trend, "Tren Bulanan Beban per Jenis Masalah (Top 5 + Lainnya)", height=420, top=95)
         fig_trend.update_layout(legend=dict(orientation="h", yanchor="bottom", y=1.04, xanchor="left", x=0))
 
         # Beban per admin (transaksi unik per admin)
@@ -716,6 +807,7 @@ with tab1:
             .head(10)
             .sort_values("Nilai", ascending=True)
         )
+        adm["Nilai_Jt"] = adm["Nilai"] / JT
 
         tl, tr = st.columns([1.3, 1])
         with tl:
@@ -723,13 +815,13 @@ with tab1:
         with tr:
             fig_adm = px.bar(
                 adm,
-                x="Nilai",
+                x="Nilai_Jt",
                 y="Admin Service Proses",
                 orientation="h",
                 color_discrete_sequence=[BRAND["navy_3"]],
-                labels={"Nilai": "Nilai kasus ditangani (Rp)", "Admin Service Proses": ""},
+                labels={"Nilai_Jt": "Nilai kasus ditangani (Rp juta)", "Admin Service Proses": ""},
             )
-            fig_adm = base_layout(fig_adm, "Top 10 Admin: Nilai Kasus Bermasalah", height=400, top=95)
+            fig_adm = base_layout(fig_adm, "Top 10 Admin: Nilai Kasus Bermasalah", height=420, top=95)
             show_chart(fig_adm, "admin_loss")
             st.caption("Nilai kasus yang ditangani, bukan kesalahan admin. Transaksi yang ditangani lebih dari satu admin dihitung untuk tiap admin.")
 
@@ -739,7 +831,7 @@ with tab1:
                 "Pemicu Utama",
                 "tag-red",
                 f"<b>{top['Masalah_Utama']}</b> menyumbang <b>{format_rp_short(top['Total_Kerugian'])}</b> "
-                f"(<b>{top['Share']:.1f}%</b>) dari seluruh beban, dari {int(top['Jumlah_Transaksi']):,} transaksi.",
+                f"(<b>{fmt_pct(top['Share'])}</b>) dari seluruh beban, dari {idn(int(top['Jumlah_Transaksi']))} transaksi.",
             )
         with b2:
             render_brief(
@@ -759,10 +851,11 @@ with tab1:
         st.markdown('<div class="sec-label">Rincian Peringkat Kerugian</div>', unsafe_allow_html=True)
         tbl = grp.copy()
         tbl.columns = ["Jenis Masalah", "Jumlah Transaksi", "Total Kerugian", "Rata-rata / Transaksi", "Porsi (%)", "Kumulatif (%)"]
+        tbl["Jumlah Transaksi"] = tbl["Jumlah Transaksi"].map(lambda x: idn(x))
         tbl["Total Kerugian"] = tbl["Total Kerugian"].apply(fmt_rp)
         tbl["Rata-rata / Transaksi"] = tbl["Rata-rata / Transaksi"].apply(fmt_rp)
-        tbl["Porsi (%)"] = tbl["Porsi (%)"].map(lambda x: f"{x:.1f}%")
-        tbl["Kumulatif (%)"] = tbl["Kumulatif (%)"].map(lambda x: f"{x:.1f}%")
+        tbl["Porsi (%)"] = tbl["Porsi (%)"].map(lambda x: fmt_pct(x))
+        tbl["Kumulatif (%)"] = tbl["Kumulatif (%)"].map(lambda x: fmt_pct(x))
         show_table(tbl)
 
 # --- TAB 2: PREDIKSI 3 BULAN KE BELAKANG s.d. 3 BULAN KE DEPAN ---
@@ -798,7 +891,7 @@ with tab2:
 
         def delta_txt(new, old):
             p = pct_change(new, old)
-            return "vs aktual: n/a" if p is None else f"{'+' if p >= 0 else '−'}{abs(p):.1f}% vs aktual"
+            return "vs aktual: n/a" if p is None else f"{'+' if p >= 0 else '−'}{fmt_pct(abs(p))} vs aktual"
 
         st.markdown('<div class="sec-label">Arus Keuntungan (Estimasi dari Transaksi Terselamatkan)</div>', unsafe_allow_html=True)
         p1, p2, p3 = st.columns(3)
@@ -807,7 +900,7 @@ with tab2:
         with p2:
             render_kpi_card("Prediksi Keuntungan (3 bulan)", format_rp_short(profit_pred), f"{rng_pred} · {delta_txt(profit_pred, profit_act)}", "profit")
         with p3:
-            render_kpi_card("Asumsi Model", f"Margin {int(margin_sim * 100)}%", f"Perbaikan operasional {int(efisiensi_sim * 100)}% per bulan", "neutral")
+            render_kpi_card("Asumsi Model", f"Margin {int(round(margin_sim * 100))}%", f"Perbaikan operasional {int(round(efisiensi_sim * 100))}% per bulan", "neutral")
 
         st.markdown('<div class="sec-label">Beban Kerugian (Kerugian Langsung Tier 1)</div>', unsafe_allow_html=True)
         l1, l2, l3 = st.columns(3)
@@ -828,11 +921,14 @@ with tab2:
         g_left, g_right = st.columns([1.45, 1])
         labels = df_proj["Label_Bulan"].tolist()
         opac = [1.0] * 3 + [0.55] * 3
+        hov = "%{x}<br>Rp %{y:,.1f} Jt<extra>%{fullData.name}</extra>"
 
         with g_left:
             fig_bar = go.Figure()
-            fig_bar.add_trace(go.Bar(x=labels, y=df_proj["Keuntungan_Rp"], name=f"Keuntungan ({int(margin_sim * 100)}%)", marker=dict(color=BRAND["profit"], opacity=opac)))
-            fig_bar.add_trace(go.Bar(x=labels, y=df_proj["Kerugian_Rp"], name="Kerugian (Tier 1)", marker=dict(color=BRAND["loss"], opacity=opac)))
+            fig_bar.add_trace(go.Bar(x=labels, y=df_proj["Keuntungan_Rp"] / JT, name=f"Keuntungan ({int(round(margin_sim * 100))}%)",
+                                     marker=dict(color=BRAND["profit"], opacity=opac), hovertemplate=hov))
+            fig_bar.add_trace(go.Bar(x=labels, y=df_proj["Kerugian_Rp"] / JT, name="Kerugian (Tier 1)",
+                                     marker=dict(color=BRAND["loss"], opacity=opac), hovertemplate=hov))
             fig_bar.add_vrect(x0=2.5, x1=5.5, fillcolor=BRAND["accent"], opacity=0.07, line_width=0)
             fig_bar.add_shape(type="line", x0=2.5, x1=2.5, y0=0, y1=1, yref="paper", line=dict(color=BRAND["navy_3"], width=1.5, dash="dash"))
             fig_bar.add_annotation(x=1, y=1.03, yref="paper", text="Aktual (3 bulan terakhir)", showarrow=False, font=dict(size=11, color=BRAND["muted"]))
@@ -842,7 +938,7 @@ with tab2:
             fig_bar.update_layout(
                 barmode="group",
                 bargap=0.25,
-                yaxis=dict(title="Nominal (Rp)", gridcolor="#EEF2F8"),
+                yaxis=dict(title="Nominal (Rp juta)", gridcolor="#EEF2F8"),
                 legend=dict(orientation="h", yanchor="bottom", y=1.1, xanchor="left", x=0),
             )
             show_chart(fig_bar, "fc_bar")
@@ -850,15 +946,17 @@ with tab2:
         with g_right:
             net_colors = [BRAND["profit"] if v >= 0 else BRAND["loss"] for v in df_proj["Net_Profit_Loss_Rp"]]
             fig_net = go.Figure()
-            fig_net.add_trace(go.Bar(x=labels, y=df_proj["Net_Profit_Loss_Rp"], name="Selisih Bersih", marker=dict(color=net_colors, opacity=opac)))
+            fig_net.add_trace(go.Bar(x=labels, y=df_proj["Net_Profit_Loss_Rp"] / JT, name="Selisih Bersih",
+                                     marker=dict(color=net_colors, opacity=opac), hovertemplate=hov))
             fig_net.add_trace(
-                go.Scatter(x=labels, y=df_proj["Net_Profit_Loss_Rp"], mode="lines+markers", name="Tren", line=dict(color=BRAND["navy"], width=2), marker=dict(size=6))
+                go.Scatter(x=labels, y=df_proj["Net_Profit_Loss_Rp"] / JT, mode="lines+markers", name="Tren",
+                           line=dict(color=BRAND["navy"], width=2), marker=dict(size=6), hovertemplate=hov)
             )
             fig_net.add_hline(y=0, line_color="#94A3B8", line_width=1)
             fig_net.add_shape(type="line", x0=2.5, x1=2.5, y0=0, y1=1, yref="paper", line=dict(color=BRAND["navy_3"], width=1.5, dash="dash"))
             fig_net.update_xaxes(type="category", categoryorder="array", categoryarray=labels)
             fig_net = base_layout(fig_net, "Selisih Bersih (Keuntungan − Kerugian)", height=440, top=110)
-            fig_net.update_layout(yaxis=dict(title="Selisih Bersih (Rp)", gridcolor="#EEF2F8"), showlegend=False)
+            fig_net.update_layout(yaxis=dict(title="Selisih Bersih (Rp juta)", gridcolor="#EEF2F8"), showlegend=False)
             show_chart(fig_net, "fc_net")
 
         i1, i2 = st.columns(2)
